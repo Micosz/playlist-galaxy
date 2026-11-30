@@ -4,6 +4,14 @@ Drag anywhere on the map to orbit. Scroll or pinch to zoom. Tap My Galaxy → Mi
 
 ![Solar System on desktop and Ember on a touch viewport](camera-preview.jpg)
 
+## From the galaxy map to the Solar System
+
+![Wheel flight into the Milky Way, briefly reversing over its arms before entering the Solar System](galactic-flight.webp)
+
+Point at the Milky Way and scroll inward. The same inclined disk grows around the pointer. The wheel can stop or reverse this transition before the map or playlist changes. Drag the sky to see the disk turn edge-on, or use the one-thumb control to hold a frame on a touch screen. This recording uses the actual map and Chromium wheel input. The star field and dust are generated from a seed for each galaxy.
+
+Reproduce the inclination, idle rendering, touch reversal and return geometry with `python3 checks/galactic_view.py --chromium /path/to/chromium`.
+
 ## Browser checks
 
 The camera projects original sprites, orbit guides and a seeded star field with Canvas 2D. No WebGL context is needed. Opening a shared planet link stays silent. Audio starts on the listener's selection and keeps its own clock independently of the visual transition.
