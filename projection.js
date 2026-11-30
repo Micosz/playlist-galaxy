@@ -59,25 +59,43 @@ export function orbitPath(point, flat) {
   });
 }
 
+// Unnamed background associations form a volume around the listener's selectable galaxies.
+function clusterField(rnd) {
+  const strands = [
+    [[-1.9,.67,-.8],[-.95,.38,-.25],[.15,-.78,-1.7],[1.9,-.24,-.42]],
+    [[-1.45,-1.1,-1.1],[-.62,-.35,-.95],[.26,.2,-.45],[1.63,.67,-1.3]],
+    [[-.96,.38,-.4],[-.55,.06,-1.55],[.42,.74,-1.05],[.36,1.45,-.92]],
+    [[.14,-.53,-1.5],[.74,-.81,-.22],[.9,-1.12,-.4],[.83,-1.7,-1.2]],
+  ];
+  const points = [];
+  for (let i=0; i<2350; i++) {
+    const path = strands[i % strands.length], t = rnd(), u = 1-t;
+    // Concentrations along a strand have denser centres and diffuse outer haloes.
+    const width = .038 + .12 * Math.sin(t * Math.PI * 3) ** 2;
+    const axis = k => u*u*u*path[0][k] + 3*u*u*t*path[1][k] + 3*u*t*t*path[2][k] +
+      t*t*t*path[3][k] + width*(rnd()+rnd()+rnd()-1.5);
+    const x = axis(0), y = axis(1), z = axis(2);
+    const light = rnd(), extended = i % 17 === 0;
+    points.push({ x,y,z, size:.37+light**3*1.28, alpha:.25+.67*light,
+      color:i%5===0 ? "#e8c8ac" : "#bbd5eb", extent:extended ? 5+15*light**2 : 0, sprite:i%3 });
+  }
+  return points;
+}
+
 // These unnamed points are scenery. Playlist IDs and the catalog alone supply
 // selectable bodies. Seed each location so a return flight finds the same sky.
 export function starField(id, kind) {
   let seed = 137;
   for (const ch of id) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) >>> 0;
   const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const count = kind === "galaxy" ? 1560 : kind === "universe" ? 1020 : 380;
+  if (kind === "universe") return clusterField(rnd);
+  const count = kind === "galaxy" ? 1050 : 380;
   const points = [];
   for (let i = 0; i < count; i++) {
     const r = Math.pow(rnd(), .73) * 1.9, noise = rnd() + rnd() - 1;
     const angle = kind === "galaxy" ? 2.7 * Math.log(1 + 4 * r) + (i % 3) * 2.095 + noise * (.45 + .5 * r) : rnd() * 2 * Math.PI;
     let x = r * Math.cos(angle), y = r * Math.sin(angle) * .36, z = -.8 + r * Math.sin(angle) * .88;
-    if (kind === "universe") {
-      // Loose concentrations, separated by relatively empty volumes.
-      const band = i % 4;
-      x = (rnd() + rnd() - 1) * 1.12 + [-.80, .45, .12, 1.25][band];
-      y = x * -.34 + noise * (.12 + .16 * band) + [0, -.05, .43, -.35][band];
-      z = -1.85 + rnd() * 1.6 + .25 * Math.sin(x * 3);
-    } else if (kind !== "galaxy") {
+    if (kind !== "galaxy") {
       x *= 1.9; y = (rnd() - .5) * 2.25; z = -2.9 + rnd() * 2;
     } else {
       y += .19 * x + noise * (.03 + .07 * r);

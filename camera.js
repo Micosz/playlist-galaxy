@@ -1,5 +1,5 @@
 import { clamp, homePose, lens, orbitDepth, orbitPath, perspective, scenePoint, starField } from "./projection.js";
-import { paintSun } from "./sky.js";
+import { orientGalaxy, paintGalaxy, paintSun } from "./sky.js";
 
 const keys = Object.keys(homePose());
 const neutral = { x: 0, y: 0, z: 0 };
@@ -8,10 +8,27 @@ const minZoom = -.77, maxZoom = 1.28;
 const mapArtScale = (scale) => clamp(scale, .42, 4);
 const ease = (t) => t * t * t * (t * (6 * t - 15) + 10);
 
+function distantLights() {
+  return ["215,178,153","156,188,224","202,203,222"].map((color,i) => {
+    const art = document.createElement("canvas");
+    art.width = art.height = 36;
+    const c = art.getContext("2d");
+    c.translate(18,18); c.rotate([-.56,.36,1.14][i]); c.scale(1,.38 + i*.09);
+    const light = c.createRadialGradient(0,0,0,0,0,16);
+    light.addColorStop(0,"rgba(255,244,217,.94)");
+    light.addColorStop(.17,"rgba("+color+",.59)");
+    light.addColorStop(.48,"rgba("+color+",.19)");
+    light.addColorStop(1,"rgba("+color+",0)");
+    c.fillStyle = light; c.fillRect(-16,-16,32,32);
+    return art;
+  });
+}
+
 export class MapCamera {
   constructor(field, layer, worlds, reduced, refine) {
     this.field = field;
     this.layer = layer;
+    this.disc = field.querySelector("#galaxy-disc");
     this.worlds = worlds;
     this.ctx = layer.getContext("2d");
     this.reduced = reduced;
@@ -44,7 +61,7 @@ export class MapCamera {
     clearTimeout(this.refinement);
     delete this.field.dataset.flying;
   }
-  show(id, kind, orbit, cool) {
+  show(id, kind, orbit, cool, world) {
     if (id !== this.id) {
       this.leave();
       this.id = id;
@@ -52,6 +69,9 @@ export class MapCamera {
       this.pose = { ...this.goal };
       this.stars = starField(id, kind);
     }
+    if (kind === "universe") this.distantLights ??= distantLights();
+    this.disc.hidden = kind !== "galaxy";
+    if (!this.disc.hidden) paintGalaxy(this.disc, world, true);
     this.orbit = orbit;
     this.cool = cool;
     this.measure();
@@ -68,6 +88,10 @@ export class MapCamera {
     this.ctx.setTransform(bw / w, 0, 0, bh / h, 0, 0);
     const flat = this.orbit ? clamp(h / w, .56, .78) : 0;
     this.flat = flat;
+    if (!this.disc.hidden) {
+      this.discWidth = Math.max(w * 1.35, h * 1.72);
+      this.disc.style.width = this.discWidth + "px";
+    }
     this.bodies = [...this.worlds.children].map((el, i) => {
       const label = (el.offsetHeight - el.firstElementChild.offsetHeight) / 2;
       const x = el.offsetLeft, y = el.offsetTop - label;
@@ -82,13 +106,24 @@ export class MapCamera {
     const w = this.width, h = this.height, ctx = this.ctx;
     const project = lens(this.pose, w, h);
     ctx.clearRect(0, 0, w, h);
+    if (!this.disc.hidden) {
+      const core = project(neutral), size = this.discWidth * core.scale;
+      const x = core.x - size / 2, y = core.y - size * this.disc.height / this.disc.width / 2;
+      this.disc.style.transform = "translate(" + x + "px," + y + "px) scale(" + core.scale + ")";
+      orientGalaxy(this.disc, this.pose.yaw, this.pose.pitch);
+    }
     for (const star of this.stars) {
       const p = project(star);
       if (!p.visible || p.x < 0 || p.y < 0 || p.x > w || p.y > h) continue;
       const size = clamp(star.size * p.scale, .55, 3);
       ctx.globalAlpha = star.alpha * Math.min(1, .4 + .5 * p.scale);
-      ctx.fillStyle = star.color;
-      ctx.fillRect(p.x, p.y, size, size);
+      if (star.extent) {
+        const diameter = clamp(star.extent * p.scale * this.unit / 520, 3, 36);
+        ctx.drawImage(this.distantLights[star.sprite], p.x - diameter/2, p.y - diameter/2, diameter, diameter);
+      } else {
+        ctx.fillStyle = star.color;
+        ctx.fillRect(p.x, p.y, size, size);
+      }
     }
     ctx.globalAlpha = 1;
     // A folded portrait can be larger than the interactive map's whole zoom
@@ -109,6 +144,8 @@ export class MapCamera {
         ctx.lineWidth = .8;
         ctx.stroke();
       }
+      if (body.el.dataset.kind === "galaxy")
+        orientGalaxy(body.el.firstElementChild, this.pose.yaw, this.pose.pitch);
       const p = project(body.point);
       const scale = mapArtScale(p.scale / (body.baseScale * beyondMap)) * beyondMap;
       body.el.style.setProperty("--dx", (p.x - body.x).toFixed(2) + "px");
@@ -131,6 +168,10 @@ export class MapCamera {
     canvas.height = Math.max(1, Math.round(rect.height * sample));
     const ctx = canvas.getContext("2d");
     ctx.scale(canvas.width / rect.width, canvas.height / rect.height);
+    if (!this.disc.hidden && this.disc !== exclude) {
+      const r = this.disc.getBoundingClientRect();
+      ctx.drawImage(this.disc, r.left - rect.left, r.top - rect.top, r.width, r.height);
+    }
     ctx.drawImage(this.layer, 0, 0, rect.width, rect.height);
     // Keep the outgoing sky and its neighbours, in their actual drawing order.
     // Text and hit targets belong to the live destination.
@@ -207,14 +248,16 @@ export class MapCamera {
   }
   placeFlight(t) {
     const k = ease(t);
-    const { from, focus } = this.flight;
-    this.pose.zoom = from.zoom + (this.goal.zoom - from.zoom) * k;
-    const scale = Math.exp(this.pose.zoom);
-    const a = Math.exp(from.zoom) * (1 - k), b = Math.exp(this.goal.zoom) * k;
-    // The focus travels between its two screen positions while distance changes
-    // geometrically. This keeps an off-axis destination on the approach path.
-    for (const axis of ["x", "y"])
-      this.pose[axis] = (a * (from[axis] + focus[axis]) + b * (this.goal[axis] + focus[axis])) / scale - focus[axis];
+    const { from, anchor, start, end } = this.flight;
+    const pose = this.pose;
+    pose.zoom = from.zoom + (this.goal.zoom - from.zoom) * k;
+    pose.yaw = from.yaw + (this.goal.yaw - from.yaw) * k;
+    pose.pitch = from.pitch + (this.goal.pitch - from.pitch) * k;
+    // Keep the same nucleus on its screen-space flight path as inclination and
+    // magnification change. A grabbed or reversed flight uses this exact pose.
+    const p = lens({...pose,x:0,y:0},this.width,this.height)(anchor);
+    pose.x = (start.x + (end.x - start.x) * k - p.x) / (this.unit * p.scale);
+    pose.y = (start.y + (end.y - start.y) * k - p.y) / (this.unit * p.scale);
   }
   scrub(t) {
     if (!this.flight) return;
@@ -225,9 +268,12 @@ export class MapCamera {
   }
   readyForEntry(button) {
     if (this.flight || !this.unit) return false;
-    // Start the portrait leg early enough that a typical playlist planet
-    // keeps growing into its close-up. A galaxy can fill the whole map.
-    const entryWidth = button.dataset.kind === "planet" ? Math.min(innerWidth * .26, 300) : this.unit * .85;
+    const kind = button.dataset.kind;
+    // A system is a point source on the galactic disk. Its core is already
+    // resolved at this size; the remaining wheel travel opens its orbits.
+    let entryWidth = this.unit * .85;
+    if (kind === "system" || kind === "host") entryWidth = Math.min(this.unit * .6, 275);
+    if (kind === "planet") entryWidth = Math.min(innerWidth * .26, 300);
     return this.goal.zoom >= maxZoom - .0001 || button.firstElementChild.getBoundingClientRect().width >= entryWidth;
   }
   takeControl() {
@@ -236,18 +282,25 @@ export class MapCamera {
     this.goal = { ...this.pose };
     delete this.field.dataset.flying;
   }
-  fly(outward, origin, returnId, duration, matchSize) {
+  fly(outward, origin, returnId, duration, matchSize, galaxyPose) {
     if (this.reduced.matches || this.id === null || !this.width) return;
     const returning = outward && this.bodies.find(b => b.el.dataset.id === returnId);
     const anchor = returning ? returning.point : neutral;
     const rect = this.field.getBoundingClientRect();
     const aim = origin ? { x: origin.left + origin.width / 2, y: origin.top + origin.height / 2 }
       : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    const projection = lens({ ...this.goal, x: 0, y: 0, zoom: 0 }, this.width, this.height)(anchor);
-    const unit = this.unit * projection.scale;
-    const focus = { x: (projection.x - this.width / 2) / unit, y: (projection.y - this.height / 2) / unit };
     const from = { ...this.goal, zoom: this.goal.zoom + Math.log(outward ? 1.95 : .43) };
-    if (matchSize && returning && origin) {
+    if (galaxyPose) {
+      const difference = galaxyPose.yaw - this.goal.yaw;
+      from.yaw = this.goal.yaw + Math.atan2(Math.sin(difference), Math.cos(difference));
+      from.pitch = galaxyPose.pitch;
+    }
+    const projection = lens({ ...from, x:0, y:0, zoom:0 }, this.width, this.height)(anchor);
+    const unit = this.unit * projection.scale;
+    const focus = { x:(projection.x - this.width/2) / unit, y:(projection.y - this.height/2) / unit };
+    if (galaxyPose && !outward && origin) {
+      from.zoom = Math.log(origin.width / this.discWidth);
+    } else if (matchSize && returning && origin) {
       const art = returning.el.firstElementChild;
       const wanted = origin.width / parseFloat(getComputedStyle(art).width);
       const depthScale = projection.scale / returning.baseScale;
@@ -261,7 +314,9 @@ export class MapCamera {
     from.x = (aim.x - rect.left - this.width / 2) / scale - focus.x;
     from.y = (aim.y - rect.top - this.height / 2) / scale - focus.y;
     this.pose = { ...from };
-    this.flight = { from, focus, at: performance.now(), duration };
+    const start = {x:aim.x - rect.left, y:aim.y - rect.top};
+    const end = lens(this.goal, this.width, this.height)(anchor);
+    this.flight = { from, anchor, start, end, at:performance.now(), duration };
     this.field.dataset.flying = "";
     this.draw();
     this.wake();

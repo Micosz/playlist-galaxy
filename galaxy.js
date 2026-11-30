@@ -55,9 +55,14 @@ const clock = (n) =>
   ":" +
   String(Math.floor(Math.max(0, n || 0) % 60)).padStart(2, "0");
 const distantSlots = [
-  [42, 49, "min(52vw,715px)", 42, 38, "80vw"],
-  [77, 28, "min(30vw,390px)", 73, 73, "46vw"],
-  [19, 24, "min(19vw,250px)", 21, 15, "30vw"],
+  [58, 55, "min(76vw,1070px)", 46, 57, "108vw"],
+  [23, 26, "min(29vw,400px)", 72, 23, "44vw"],
+  [83, 25, "min(20vw,275px)", 20, 20, "31vw"],
+];
+const systemSlots = [
+  [63, 52, "min(20vw,180px)", 61, 53, "38vw"],
+  [31, 37, "min(16vw,145px)", 28, 34, "31vw"],
+  [74, 70, "min(14vw,125px)", 70, 72, "28vw"],
 ];
 const closeSlots = [
   [32, 48, "min(26vw,310px)", 28, 35, "45vw"],
@@ -351,7 +356,8 @@ function renderMap() {
   const pages = Math.max(1, Math.ceil(list.length / perPage));
   page = Math.max(0, Math.min(page, pages - 1));
   const visible = list.slice(page * perPage, (page + 1) * perPage);
-  const slots = orbit ? (list.length <= 3 ? closeSlots : orbitalSlots) : distantSlots;
+  const slots = orbit ? (list.length <= 3 ? closeSlots : orbitalSlots) : parent?.kind === "galaxy" ? systemSlots : distantSlots;
+  $("map").dataset.scale = parent?.kind || "universe";
   const kind = childKind(parent);
   $("worlds").replaceChildren(...visible.map((w, i) => planetButton(w, slots[i], slots === orbitalSlots)));
   $("worlds").setAttribute("aria-label", "เลือก" + (list[0] ? names[list[0].kind] : names[kind]));
@@ -386,7 +392,7 @@ function renderMap() {
   $("page-number").textContent = page + 1 + " / " + pages;
   updatePlayer();
   renderFirstFlight();
-  camera.show(JSON.stringify([mapParent, page]), parent?.kind || "universe", orbit, parent?.surface === "ocean");
+  camera.show(JSON.stringify([mapParent, page]), parent?.kind || "universe", orbit, parent?.surface === "ocean", parent);
 }
 function trackRow(t, index) {
   const li = make("li"),
@@ -492,9 +498,12 @@ function openWorld(id, { play = true, push = true, animate = play, browse = fals
   const moonMarker = (moonId) => [...$("moons").children].find(b => b.dataset.moon === moonId)?.firstElementChild;
   const map = !node || isContainer(node);
   const moonOrigin = travelling && current && node?.parent === current ? bodyFlight.bounds(moonMarker(id)) : null;
-  const sourceArt = current ? $("portrait") : mapBody(id);
+  const fromGalaxy = travelling && outward && !current && byId(mapParent)?.kind === "galaxy";
+  const sourceArt = current ? $("portrait") : fromGalaxy ? $("galaxy-disc") : mapBody(id);
+  const intoGalaxy = travelling && !outward && !current && !mapParent && node?.kind === "galaxy" && sourceArt;
+  const galaxyPose = fromGalaxy || intoGalaxy ? {...camera.pose} : null;
   const previousArt = travelling ? bodyFlight.snapshot(sourceArt) : null;
-  const sourceId = moonOrigin ? id : current || id;
+  const sourceId = fromGalaxy ? mapParent : moonOrigin ? id : current || id;
   const departure = moonOrigin ? previousArt : (travelling && !current ? camera.departure(sourceArt) : null);
   bodyFlight.cancel();
   const hash = node ? (map ? "#map=" : "#planet=") + encodeURIComponent(node.id) : "";
@@ -542,16 +551,16 @@ function openWorld(id, { play = true, push = true, animate = play, browse = fals
   if (travelling) {
     const returning = outward && ancestry(prev).find(w => w.parent === (node?.id || null));
     const returnMarker = !map && outward && returning?.id === prev ? moonMarker(prev) : null;
-    const landing = map ? (returning ? mapBody(returning.id) : null) : returnMarker || $("portrait");
+    const landing = intoGalaxy ? $("galaxy-disc") : map ? (returning ? mapBody(returning.id) : null) : returnMarker || $("portrait");
     const source = moonOrigin ? bodyFlight.snapshot($("portrait"), moonOrigin) : previousArt;
     const area = (map ? $("map-field") : $("interior")).getBoundingClientRect();
     const duration = moonOrigin || returnMarker ? 720 : map && !outward ? 780 : 640;
     const landingId = map ? returning?.id : returnMarker ? prev : id;
     const returnOnMap = map && outward && landing && (!source || sourceId === landingId);
     bodyFlight.depart(departure, source?.rect, bodyFlight.bounds(landing) || area, outward, duration);
-    if (!returnOnMap)
+    if (!returnOnMap && !intoGalaxy)
       bodyFlight.start(source, landing, area, duration, Boolean(source && landing && sourceId !== landingId));
-    if (map) camera.fly(outward, source?.rect || departure?.rect, returning?.id, duration, Boolean(returnOnMap && source));
+    if (map) camera.fly(outward, source?.rect || departure?.rect, returning?.id, duration, Boolean(returnOnMap && source), galaxyPose);
     return duration;
   }
   return 0;

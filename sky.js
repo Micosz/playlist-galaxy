@@ -235,58 +235,122 @@ function glow(ctx, x, y, r, stops) {
   ctx.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
-function spiral(canvas, seed, cool) {
-  const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
-  const pixels = ctx.createImageData(w, h);
-  const tilt = cool ? 0.28 : -0.24, co = Math.cos(tilt), si = Math.sin(tilt);
-  const offset = (seed % 997) / 41, flatten = cool ? 0.42 : 0.53;
-  for (let iy = 0; iy < h; iy++) {
-    for (let ix = 0; ix < w; ix++) {
-      const dx = (ix - w / 2) / (w * 0.44), dy = (iy - h / 2) / (w * 0.44);
-      const x = dx * co + dy * si, y = (dy * co - dx * si) / flatten;
-      const r = Math.hypot(x, y);
-      if (r > 1.34) continue;
-      const cloud = terrain(11 * x + offset, 11 * y + 6);
-      const grain = field(144 * x + 3, 144 * y + offset);
-      const phase = 2 * (Math.atan2(y, x) - 2.3 * Math.log(1 + r * 4.4)) + 1.7 * (cloud - 0.48) + offset;
-      const arm = Math.pow(0.5 + 0.5 * Math.cos(phase), 3.7);
-      const spur = Math.pow(0.5 + 0.5 * Math.cos(phase * 2 + cloud * 2.8), 5);
-      const outer = Math.max(0, 1 - r / 1.34);
-      const disc = Math.exp(-r * 2.05) * outer;
-      const arms = disc * (arm * 1.43 + spur * 0.32) * (0.22 + cloud * 1.2 + grain * 0.65);
-      const bulge = Math.exp(-Math.hypot(x * 1.08, y * 0.72) * 9.1);
-      const core = Math.exp(-Math.hypot(x, y * 0.62) * 28);
-      const haze = disc * (0.20 + 0.32 * cloud);
-      const lane = 1 - 0.63 * Math.pow(0.5 + 0.5 * Math.cos(phase + 0.64), 8) * Math.min(1, r * 7);
-      const rgb = [
-        (haze * 138 + arms * (cool ? 156 : 211) + bulge * 404 + core * 440) * lane,
-        (haze * 125 + arms * (cool ? 197 : 173) + bulge * 267 + core * 401) * lane,
-        (haze * 161 + arms * 252 + bulge * 148 + core * 321) * lane,
-      ];
-      const alpha = Math.min(1, Math.max(...rgb) / 207);
-      if (alpha < 0.013) continue;
-      const k = (iy * w + ix) * 4;
-      for (let c = 0; c < 3; c++) pixels.data[k + c] = rgb[c] / alpha;
-      pixels.data[k + 3] = 255 * alpha;
+// A face-on dust texture belongs to a world ID. Both map scales view that same
+// surface in 3D; orbiting changes its inclination without generating new stars.
+const galaxyModels = new Map();
+const galaxyCanvases = new WeakMap();
+
+function makeGalaxy(world) {
+  const seed = [...world.id].reduce((n, ch) => (Math.imul(n, 31) + ch.charCodeAt(0)) >>> 0, 19);
+  const rnd = random(seed);
+  const cool = world.surface === "ocean" || world.surface === "jade";
+  const phase0 = rnd() * Math.PI * 2, offset = rnd() * 32;
+  const twist = cool ? 2.28 : 2.76;
+  const dust = document.createElement("canvas");
+  dust.width = dust.height = 600;
+  const raster = dust.getContext("2d");
+  const n = dust.width, pixels = raster.createImageData(n,n);
+  for (let row = 0; row < n; row++) {
+    const y = (row + .5) * 2 / n - 1;
+    for (let col = 0; col < n; col++) {
+      const x = (col + .5) * 2 / n - 1, r = Math.hypot(x, y);
+      if (r >= 1) continue;
+      const fog = terrain(6.8 * x + offset, 6.8 * y + 3);
+      const knots = field(x * 45 + offset, y * 45 + fog * 3);
+      const grain = field(x * 172 + 9, y * 172 + offset);
+      const phase = 2 * (Math.atan2(y,x) - twist * Math.log1p(5.4 * r)) + phase0 + (fog - .48) * 2.2;
+      const band = (.5 + .5 * Math.cos(phase)) ** 3.8;
+      const branch = (.5 + .5 * Math.cos(2 * phase + 3 * fog - y)) ** 8;
+      const lane = (.5 + .5 * Math.cos(phase + .73 + knots * .54)) ** 6;
+      const falloff = Math.exp(-1.68 * r) * Math.min(1, (1 - r) * 5.5);
+      const grainLight = .19 + .89 * fog + .7 * knots * knots + .28 * grain;
+      const inner = Math.min(1, r * 4.3);
+      const arm = falloff * (.18 + .82*inner) * (band * 1.25 + branch * .45) * grainLight;
+      const disk = falloff * (.18 + .55 * fog);
+      const transmission = 1 - Math.min(.89, lane * (.59 + .38 * knots) * Math.min(1, r * 10));
+      const bulge = Math.exp(-7.5 * r) * (1 - .31 * lane * inner), nucleus = Math.exp(-25 * r);
+      const red = transmission * (disk * 101 + arm * (cool ? 117 : 164)) + bulge * 350 + nucleus * 270;
+      const green = transmission * (disk * 100 + arm * (cool ? 184 : 168)) + bulge * 239 + nucleus * 270;
+      const blue = transmission * (disk * 139 + arm * 239) + bulge * 139 + nucleus * 254;
+      const alpha = Math.min(1, Math.max(red,green,blue) / 218);
+      const i = 4 * (row * n + col);
+      if (alpha < .012) continue;
+      pixels.data[i] = red / alpha; pixels.data[i+1] = green / alpha;
+      pixels.data[i+2] = blue / alpha; pixels.data[i+3] = 255 * alpha;
     }
   }
-  ctx.putImageData(pixels, 0, 0);
-  const rnd = random(seed);
-  ctx.save();
-  ctx.translate(w / 2, h / 2);
-  ctx.rotate(tilt);
-  for (let i = 0; i < 4200; i++) {
-    const r = Math.pow(rnd(), 0.71) * 1.18;
-    const a = 2.3 * Math.log(1 + r * 4.4) - offset / 2 + (i % 2) * Math.PI + (rnd() + rnd() - 1) * (0.17 + r * 0.9);
-    const x = Math.cos(a) * r * w * 0.44, y = Math.sin(a) * r * w * 0.44 * flatten;
-    const opacity = (1 - r / 1.24) * (0.16 + rnd() * 0.68);
-    const dot = rnd();
-    ctx.fillStyle = "rgba(" + (i % 13 === 0 ? "255,175,168" : i % 3 ? "198,221,255" : "255,226,184") + "," + opacity + ")";
-    ctx.beginPath();
-    ctx.arc(x, y, dot > 0.982 ? 1.15 : 0.28 + dot * 0.44, 0, 2 * Math.PI);
-    ctx.fill();
+  raster.putImageData(pixels,0,0);
+  const texture = document.createElement("canvas");
+  texture.width = texture.height = 960;
+  const ctx = texture.getContext("2d"), size = texture.width;
+  ctx.drawImage(dust,0,0,size,size);
+  const colors = ["#cae5ff","#9ebfea","#f2d5b2","#f6d1d0"];
+  const armPoint = (r, spread, arm) => {
+    const a = twist * Math.log1p(5.4 * r) - phase0 / 2 + arm * Math.PI + (rnd() + rnd() - 1) * spread;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  };
+  // Slightly diffuse star-forming associations punctuate the same arms as the dust.
+  for (let i = 0; i < 182; i++) {
+    const r = .14 + .77 * rnd(), [x,y] = armPoint(r,.26 + .32 * r,i % 2);
+    const tone = i % 5 === 0 ? "224,129,155" : "147,194,255";
+    glow(ctx,(1+x)*size/2,(1+y)*size/2,2.5 + 7*rnd(),[[0,"rgba("+tone+",.43)"],[.32,"rgba("+tone+",.14)"],[1,"rgba("+tone+",0)"]]);
   }
+  for (let i = 0; i < 24500; i++) {
+    const r = .025 + .96 * rnd() ** .72, [x,y] = armPoint(r,.20 + 1.35*r,i % 2);
+    ctx.fillStyle = colors[i%colors.length];
+    ctx.globalAlpha = (.3 + .67*rnd()) * (1 - .78*r*r);
+    const pointSize = .54 + 1.4 * rnd() ** 5;
+    ctx.fillRect((1+x)*size/2,(1+y)*size/2,pointSize,pointSize);
+  }
+  ctx.globalAlpha = 1;
+  const halo = Array.from({length:135}, (_,i) => {
+    const r = .12 + .84*rnd(), [x,y] = armPoint(r,.55 + .7*r,i % 2);
+    return {x,y,z:(rnd()+rnd()-1) * (.07 + .14*r), size:.48 + rnd() ** 5 * 1.3, tone:colors[i%colors.length]};
+  });
+  return {texture,halo,angle:cool ? .35 : -.32, flat:cool ? .46 : .56};
+}
+
+export function paintGalaxy(canvas, world, inside = false) {
+  const key = world.id + "/" + world.surface;
+  if (galaxyCanvases.get(canvas)?.key === key) return;
+  if (!galaxyModels.has(key)) {
+    if (galaxyModels.size >= 6) galaxyModels.delete(galaxyModels.keys().next().value);
+    galaxyModels.set(key,makeGalaxy(world));
+  }
+  canvas.width = inside ? 1280 : 768; canvas.height = inside ? 760 : 456;
+  galaxyCanvases.set(canvas, {key,model:galaxyModels.get(key)});
+  orientGalaxy(canvas, 0, 0);
+}
+
+export function orientGalaxy(canvas, yaw, pitch) {
+  const view = galaxyCanvases.get(canvas);
+  if (!view || (view.yaw === yaw && view.pitch === pitch)) return;
+  view.yaw = yaw; view.pitch = pitch;
+  const {texture,halo,angle,flat} = view.model;
+  const c = Math.cos(angle), s = Math.sin(angle), rise = Math.sqrt(1-flat*flat);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const rotate = (x,y,z) => [cy*x + sy*z, cp*y - sp*(cy*z - sy*x)];
+  const [ux,uy] = rotate(c,s,0), [vx,vy] = rotate(-s*flat,c*flat,rise);
+  const [nx,ny] = rotate(s*rise,-c*rise,flat);
+  const w = canvas.width, h = canvas.height, ctx = canvas.getContext("2d");
+  const radius = Math.min(w*.48, h*.485 / Math.max(.1,Math.hypot(uy,vy)));
+  ctx.clearRect(0,0,w,h);
+  // The central bulge retains thickness even when the thin disk is edge-on.
+  ctx.save();
+  ctx.translate(w/2,h/2); ctx.scale(1,.68);
+  glow(ctx,0,0,radius*.34,[[0,"#fff1cd"],[.09,"#ffe6b2"],[.28,"rgba(234,163,95,.62)"],[.7,"rgba(194,127,100,.10)"],[1,"rgba(138,94,103,0)"]]);
   ctx.restore();
+  ctx.save();
+  ctx.setTransform(ux,uy,vx,vy,w/2,h/2);
+  ctx.drawImage(texture,-radius,-radius,2*radius,2*radius);
+  ctx.restore();
+  ctx.globalAlpha = .74;
+  for (const star of halo) {
+    ctx.fillStyle = star.tone;
+    ctx.fillRect(w/2 + radius*(ux*star.x+vx*star.y+nx*star.z),
+      h/2 + radius*(uy*star.x+vy*star.y+ny*star.z), star.size,star.size);
+  }
+  ctx.globalAlpha = 1;
 }
 
 export function paintSun(ctx, x, y, radius, cool = false) {
@@ -296,7 +360,8 @@ export function paintSun(ctx, x, y, radius, cool = false) {
 }
 
 export function paintMapBody(canvas, world, compact = false) {
-  if (world.kind !== "galaxy" && world.kind !== "system" && world.kind !== "host") {
+  if (world.kind === "galaxy") return paintGalaxy(canvas, world);
+  if (world.kind !== "system" && world.kind !== "host") {
     paintPlanet(canvas, world, compact ? .5 : 1);
     return;
   }
@@ -305,27 +370,14 @@ export function paintMapBody(canvas, world, compact = false) {
     const art = document.createElement("canvas");
     art.width = 640;
     art.height = 380;
-    const seed = [...world.id].reduce((n, c) => (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0, 19);
+    const c = art.getContext("2d"), x = art.width / 2, y = art.height / 2;
     const cool = world.surface === "ocean" || world.surface === "jade";
-    if (world.kind === "galaxy") spiral(art, seed, cool);
-    else {
-      const c = art.getContext("2d"), cx = 320, cy = 190;
-      const rnd = random(seed);
-      c.save();
-      c.translate(cx, cy);
-      c.rotate(-0.24);
-      for (const r of [64, 108, 158, 211]) {
-        c.beginPath();
-        c.ellipse(0, 0, r, r * 0.39, 0, 0, 2 * Math.PI);
-        c.strokeStyle = "rgba(190,197,225,.39)";
-        c.lineWidth = 1.1;
-        c.stroke();
-        const angle = rnd() * Math.PI * 2, x = r * Math.cos(angle), y = r * 0.39 * Math.sin(angle);
-        glow(c, x, y, 3.5 + rnd() * 5, [[0, "#fff0d9"], [0.65, "#a0a8c6"], [1, "rgba(113,128,164,0)"]]);
-      }
-      c.restore();
-      paintSun(c, cx, cy, 27, cool);
-    }
+    c.save();
+    c.translate(x,y); c.rotate(-.21);
+    c.scale(1,.028);
+    glow(c,0,0,173,[[0,"#fff1d1"],[.13,"rgba(255,211,167,.63)"],[1,"rgba(206,222,255,0)"]]);
+    c.restore();
+    paintSun(c,x,y,14,cool);
     if (artCache.size >= 24) artCache.delete(artCache.keys().next().value);
     artCache.set(key, art);
   }
